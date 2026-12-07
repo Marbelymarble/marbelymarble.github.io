@@ -17,7 +17,8 @@
     const narrow = width < 500;
     const idealArea = width * width * (narrow ? .07 : .05);
     const highlightArea = width * width * .26;
-    const minSide = narrow ? 58 : 78;
+    const minSide = narrow ? 87 : 117;
+    const minimumSides = photos.map(({ ratio }) => Math.min(minSide, width, width / ratio));
     const candidates = photos.map((photo, index) => [[{ index, ratio: photo.ratio, offset: 0 }]]);
 
     // At every split, width = ratio * height + offset. The offset accounts for gutters.
@@ -54,7 +55,8 @@
     }
 
     function cost(tiles, height) {
-      if (tiles.some(tile => tile.width <= 0 || tile.height <= 0)) return Infinity;
+      // A very wide panorama can require the full row to reach its maximum possible short side.
+      if (tiles.some(tile => Math.min(tile.width, tile.height) + 1e-6 < minimumSides[tile.index])) return Infinity;
       const regular = tiles.filter(tile => !photos[tile.index].highlighted);
       const largestRegular = Math.max(0, ...regular.map(tile => tile.width * tile.height));
       let penalty = tiles.length === 1 && regular.length ? 1 : 0;
@@ -64,7 +66,6 @@
         const area = tile.width * tile.height;
         const target = highlighted ? highlightArea : idealArea;
         penalty += Math.log(area / target) ** 2 * (highlighted ? 2 : 1);
-        penalty += 5 * Math.max(0, 1 - Math.min(tile.width, tile.height) / minSide) ** 2;
         if (highlighted) penalty += 8 * Math.max(0, 1 - area / Math.max(target * .65, largestRegular * 1.7)) ** 2;
         // Prefer album order when scanning down the band, allowing small staggered offsets.
         for (let earlier = 0; earlier < index; earlier++) {
