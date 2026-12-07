@@ -3,6 +3,7 @@
   if (!gallery) return;
 
   const maxBandSize = 5;
+  const standardRatios = [9 / 16, 3 / 4, 1, 4 / 3, 16 / 9];
   let frame;
   let previousWidth;
 
@@ -13,13 +14,35 @@
     return width > 0 && height > 0 ? width / height : 1.5;
   }
 
+  function closestRatio(ratio) {
+    return standardRatios.reduce((best, standard) =>
+      Math.abs(Math.log(ratio / standard)) < Math.abs(Math.log(ratio / best)) ? standard : best);
+  }
+
   function pack(photos, width, gap) {
     const narrow = width < 500;
-    const idealArea = width * width * (narrow ? .07 : .05);
-    const highlightArea = width * width * .26;
     const minSide = narrow ? 87 : 117;
+    const idealArea = Math.max(width * width * (narrow ? .07 : .05), minSide ** 2 * 1.35);
+    const largestPreferredArea = minSide ** 2 * 4.75;
+    const highlightArea = Math.min(idealArea * 3, largestPreferredArea);
     const minimumSides = photos.map(({ ratio }) => Math.min(minSide, width, width / ratio));
     const candidates = photos.map((photo, index) => [[{ index, ratio: photo.ratio, offset: 0 }]]);
+    const aspectClasses = photos.map(photo => closestRatio(photo.ratio));
+
+    function splitLayout(first, second, sideBySide) {
+      if (sideBySide) return { first, second, sideBySide,
+        ratio: first.ratio + second.ratio, offset: first.offset + second.offset + gap };
+      const ratio = 1 / (1 / first.ratio + 1 / second.ratio);
+      const offset = ratio * (first.offset / first.ratio + second.offset / second.ratio - gap);
+      return { first, second, sideBySide, ratio, offset };
+    }
+
+    function swapPhotos(node, index) {
+      if (node.index === index) return candidates[index + 1][0][0];
+      if (node.index === index + 1) return candidates[index][0][0];
+      if (node.index !== undefined) return node;
+      return splitLayout(swapPhotos(node.first, index), swapPhotos(node.second, index), node.sideBySide);
+    }
 
     // At every split, width = ratio * height + offset. The offset accounts for gutters.
     for (let count = 2; count <= maxBandSize; count++) {
@@ -28,11 +51,7 @@
         for (let split = 1; split < count; split++) {
           for (const first of candidates[start][split - 1]) {
             for (const second of candidates[start + split][count - split - 1]) {
-              layouts.push({ first, second, sideBySide: true,
-                ratio: first.ratio + second.ratio, offset: first.offset + second.offset + gap });
-              const ratio = 1 / (1 / first.ratio + 1 / second.ratio);
-              const offset = ratio * (first.offset / first.ratio + second.offset / second.ratio - gap);
-              layouts.push({ first, second, sideBySide: false, ratio, offset });
+              layouts.push(splitLayout(first, second, true), splitLayout(first, second, false));
             }
           }
         }
@@ -54,57 +73,116 @@
       }
     }
 
-    function cost(tiles, height) {
+    function grade(layout, end, rearranged) {
+      const height = (width - layout.offset) / layout.ratio;
+      if (height <= 0) return;
+      const tiles = [];
+      measure(layout, 0, 0, width, height, tiles);
       // A very wide panorama can require the full row to reach its maximum possible short side.
-      if (tiles.some(tile => Math.min(tile.width, tile.height) + 1e-6 < minimumSides[tile.index])) return Infinity;
-      const regular = tiles.filter(tile => !photos[tile.index].highlighted);
-      const largestRegular = Math.max(0, ...regular.map(tile => tile.width * tile.height));
-      let penalty = tiles.length === 1 && regular.length ? 1 : 0;
-      if (tiles.length >= 3 && tiles.every(tile => tile.y === 0)) penalty += .3;
+      if (tiles.some(tile => Math.min(tile.width, tile.height) + 1e-6 < minimumSides[tile.index])) return;
+      const largestRegular = Math.max(0, ...tiles.filter(tile => !photos[tile.index].highlighted)
+        .map(tile => tile.width * tile.height));
+      const smallestHighlight = Math.min(Infinity, ...tiles.filter(tile => photos[tile.index].highlighted)
+        .map(tile => tile.width * tile.height));
+      let penalty = rearranged ? .12 : 0;
+      if (tiles.length === 1 && largestRegular) penalty += 1;
+      const motif = tiles.length === 1 ? 'single' : tiles.every(tile => tile.y === 0) ? 'row' :
+        tiles[0].height === height ? 'left' : tiles.at(-1).height === height ? 'right' : 'mosaic';
+      if (motif === 'row' && tiles.length >= 3) penalty += .3;
       for (const [index, tile] of tiles.entries()) {
         const highlighted = photos[tile.index].highlighted;
         const area = tile.width * tile.height;
         const target = highlighted ? highlightArea : idealArea;
-        penalty += Math.log(area / target) ** 2 * (highlighted ? 2 : 1);
-        if (highlighted) penalty += 8 * Math.max(0, 1 - area / Math.max(target * .65, largestRegular * 1.7)) ** 2;
+        const sizeDifference = Math.log(area / target);
+        penalty += sizeDifference ** 2 * (highlighted ? 5 : 1) * (sizeDifference > 0 ? 1.5 : 1);
+        // Keep oversized tiles costly even when the photo has a highlight tag.
+        penalty += 14 * Math.max(0, Math.log(area / largestPreferredArea)) ** 2;
+        if (highlighted) {
+          const preferredMinimum = Math.max(target * .88, largestRegular * 1.25);
+          penalty += 38 * Math.max(0, 1 - area / preferredMinimum) ** 2;
+        }
         // Prefer album order when scanning down the band, allowing small staggered offsets.
         for (let earlier = 0; earlier < index; earlier++) {
-          const inversion = tiles[earlier].y - tile.y - gap;
+          const other = tiles[earlier];
+          const inversion = (other.y - tile.y) * Math.sign(tile.index - other.index) - gap;
           if (inversion > 0) penalty += .45 * inversion / height;
         }
       }
-      return penalty;
+      return { end, height, tiles, motif, penalty, largestRegular, smallestHighlight };
     }
 
-    const best = new Array(photos.length + 1);
-    best[photos.length] = { score: 0 };
-    for (let start = photos.length - 1; start >= 0; start--) {
-      let choice = { score: Infinity };
-      for (const [size, layouts] of candidates[start].entries()) {
+    const bands = candidates.map((sets, start) => {
+      const options = [];
+      for (const [size, layouts] of sets.entries()) {
         const end = start + size + 1;
+        const swaps = [];
+        for (let index = start; index < end - 1; index++) {
+          if (aspectClasses[index] !== aspectClasses[index + 1] &&
+              !photos[index].highlighted && !photos[index + 1].highlighted) swaps.push(index);
+        }
         for (const layout of layouts) {
-          const height = (width - layout.offset) / layout.ratio;
-          if (height <= 0) continue;
-          const tiles = [];
-          measure(layout, 0, 0, width, height, tiles);
-          const score = cost(tiles, height) + best[end].score;
-          if (score < choice.score) choice = { score, end, height, tiles };
+          const original = grade(layout, end, false);
+          if (original) options.push(original);
+          for (const index of swaps) {
+            const alternate = grade(swapPhotos(layout, index), end, true);
+            if (alternate) options.push(alternate);
+          }
         }
       }
-      best[start] = choice;
+      return options;
+    });
+
+    function arrange(areaBoundary, separateHighlights = false) {
+      const best = new Array(photos.length + 1);
+      best[photos.length] = { score: 0 };
+      for (let start = photos.length - 1; start >= 0; start--) {
+        let choice = { score: Infinity };
+        for (const band of bands[start]) {
+          if (separateHighlights) {
+            if (band.smallestHighlight < Infinity && band.tiles.length > 1) continue;
+          } else if (Number.isFinite(areaBoundary) &&
+              (band.largestRegular > areaBoundary || band.smallestHighlight <= areaBoundary)) {
+            // Use one size boundary for the entire gallery. A highlight must clear it in every band.
+            continue;
+          }
+          const next = best[band.end];
+          const repetition = next.band?.motif === band.motif ? .28 : 0;
+          const score = band.penalty + repetition + next.score;
+          if (score < choice.score) choice = { score, band };
+        }
+        best[start] = choice;
+      }
+      if (!best[0].band) return;
+      const selected = [];
+      for (let start = 0; start < photos.length; start = best[start].band.end) selected.push(best[start].band);
+      return { score: best[0].score, bands: selected };
     }
 
+    let plan;
+    if (photos.some(photo => photo.highlighted) && photos.some(photo => !photo.highlighted)) {
+      // Try shared boundaries spanning the useful range for regular and featured tiles.
+      for (let boundary = idealArea; boundary <= largestPreferredArea * 2; boundary *= 1.13) {
+        const trial = arrange(boundary);
+        if (trial && (!plan || trial.score < plan.score)) plan = trial;
+      }
+      if (!plan) plan = arrange(Infinity, true);
+    } else {
+      plan = arrange(Infinity);
+    }
+    const largestRegular = Math.max(0, ...plan.bands.map(band => band.largestRegular));
     let top = 0;
-    for (let start = 0; start < photos.length; start = best[start].end) {
-      const band = best[start];
+    for (const band of plan.bands) {
+      // If the original ratios cannot satisfy the size order in a mosaic, give that highlight its own framed row.
+      const rowHeight = band.tiles.length === 1 && band.smallestHighlight <= largestRegular ?
+        Math.max(band.height, largestRegular * 1.05 / width) : band.height;
       for (const tile of band.tiles) {
         const { style } = photos[tile.index].figure;
         style.left = `${tile.x}px`;
         style.top = `${top + tile.y}px`;
         style.width = `${tile.width}px`;
-        style.height = `${tile.height}px`;
+        style.height = `${band.tiles.length === 1 ? rowHeight : tile.height}px`;
       }
-      top += band.height + gap;
+      top += rowHeight + gap;
     }
     return top - gap;
   }
