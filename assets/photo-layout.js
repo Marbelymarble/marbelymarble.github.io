@@ -19,13 +19,27 @@
       Math.abs(Math.log(ratio / standard)) < Math.abs(Math.log(ratio / best)) ? standard : best);
   }
 
+  function sizeWeight(key) {
+    // Let each photo keep its size preference across reloads and album edits.
+    let hash = 2166136261;
+    for (let index = 0; index < key.length; index++) {
+      hash = Math.imul(hash ^ key.charCodeAt(index), 16777619);
+    }
+    return .62 + (hash >>> 0) / 4294967296;
+  }
+
   function pack(photos, width, gap) {
     const narrow = width < 500;
     const minSide = narrow ? 87 : 117;
     const idealArea = Math.max(width * width * (narrow ? .07 : .05), minSide ** 2 * 1.35);
     const largestPreferredArea = minSide ** 2 * 4.75;
     const highlightArea = Math.min(idealArea * 3, largestPreferredArea);
+    const similarAreaDifference = Math.log(1.6);
     const minimumSides = photos.map(({ ratio }) => Math.min(minSide, width, width / ratio));
+    const regularTargets = photos.map(({ ratio, weight }, index) => {
+      const minimumArea = minimumSides[index] ** 2 * Math.max(ratio, 1 / ratio);
+      return Math.max(minimumArea, idealArea * weight);
+    });
     const candidates = photos.map((photo, index) => [[{ index, ratio: photo.ratio, offset: 0 }]]);
     const aspectClasses = photos.map(photo => closestRatio(photo.ratio));
 
@@ -88,13 +102,13 @@
       if (tiles.length === 1 && largestRegular) penalty += 1;
       const motif = tiles.length === 1 ? 'single' : tiles.every(tile => tile.y === 0) ? 'row' :
         tiles[0].height === height ? 'left' : tiles.at(-1).height === height ? 'right' : 'mosaic';
-      if (motif === 'row' && tiles.length >= 3) penalty += .3;
+      if (motif === 'row' && tiles.length >= 3) penalty += .65;
       for (const [index, tile] of tiles.entries()) {
         const highlighted = photos[tile.index].highlighted;
         const area = tile.width * tile.height;
-        const target = highlighted ? highlightArea : idealArea;
+        const target = highlighted ? highlightArea : regularTargets[tile.index];
         const sizeDifference = Math.log(area / target);
-        penalty += sizeDifference ** 2 * (highlighted ? 5 : 1) * (sizeDifference > 0 ? 1.5 : 1);
+        penalty += sizeDifference ** 2 * (highlighted ? 5 : 1.65) * (sizeDifference > 0 ? 1.5 : 1);
         // Keep oversized tiles costly even when the photo has a highlight tag.
         penalty += 14 * Math.max(0, Math.log(area / largestPreferredArea)) ** 2;
         if (highlighted) {
@@ -106,6 +120,15 @@
           const other = tiles[earlier];
           const inversion = (other.y - tile.y) * Math.sign(tile.index - other.index) - gap;
           if (inversion > 0) penalty += .45 * inversion / height;
+          if (!highlighted && !photos[other.index].highlighted) {
+            const xGap = Math.max(other.x - tile.x - tile.width, tile.x - other.x - other.width);
+            const yGap = Math.max(other.y - tile.y - tile.height, tile.y - other.y - other.height);
+            if (Math.min(xGap, yGap) < 0 && Math.max(xGap, yGap) < gap + .01) {
+              // Favor a mix of sizes among tiles that share an edge.
+              const difference = Math.abs(Math.log(area / (other.width * other.height)));
+              penalty += 4 * Math.max(0, 1 - difference / similarAreaDifference) ** 2;
+            }
+          }
         }
       }
       return { end, height, tiles, motif, penalty, largestRegular, smallestHighlight };
@@ -193,11 +216,16 @@
     previousWidth = width;
     if (!width || !gallery.children.length) return;
     const gap = parseFloat(getComputedStyle(gallery).columnGap);
-    const photos = Array.from(gallery.children, figure => ({
-      figure,
-      ratio: ratioFor(figure.querySelector('img')),
-      highlighted: figure.classList.contains('photo-gallery-item-highlighted')
-    }));
+    const photos = Array.from(gallery.children, (figure, index) => {
+      const image = figure.querySelector('img');
+      const key = figure.querySelector('[data-flickr]')?.dataset.flickr || image.alt || String(index);
+      return {
+        figure,
+        ratio: ratioFor(image),
+        weight: sizeWeight(key),
+        highlighted: figure.classList.contains('photo-gallery-item-highlighted')
+      };
+    });
     gallery.style.height = `${pack(photos, width, gap)}px`;
     gallery.classList.add('photo-gallery-packed');
   }
