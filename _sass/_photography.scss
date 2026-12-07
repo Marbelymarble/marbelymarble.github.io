@@ -1,43 +1,82 @@
+.photo-gallery-frame {
+  container-type: inline-size;
+}
+
 .photo-gallery {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 1rem;
-  &::after {
-    content: "";
-    flex-grow: 999;
-  }
+  --photo-gap: .75rem;
+  --photo-tile-radius: .75rem;
+
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: calc((100cqi - 3 * var(--photo-gap)) / 4);
+  gap: var(--photo-gap);
 }
 
 .photo-gallery-item {
-  flex: var(--photo-ratio, 1.5) 1 calc(var(--photo-ratio, 1.5) * var(--photo-row-height, 12rem));
+  position: relative;
   min-width: 0;
-  max-width: 100%;
   margin: 0;
 }
 
 .photo-gallery-item-highlighted {
-  flex-basis: calc(var(--photo-ratio, 1.5) * var(--photo-row-height, 12rem) * 2);
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+/* After the opening tiles, each group has one wide tile, one tall tile, and four squares. */
+.photo-gallery-item:nth-child(6n + 4 of :not(.photo-gallery-item-highlighted)) {
+  grid-column: span 2;
+}
+
+.photo-gallery-item:nth-child(1 of :not(.photo-gallery-item-highlighted)),
+.photo-gallery-item:nth-child(6n + 5 of :not(.photo-gallery-item-highlighted)) {
+  grid-row: span 2;
+}
+
+.photo-gallery-packed {
+  position: relative;
+  display: block;
+
+  .photo-gallery-item { position: absolute; }
+  .photo-gallery-link img { object-fit: contain; }
 }
 
 .photo-gallery-link {
-  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: var(--photo-tile-radius);
   cursor: zoom-in;
 
   img {
+    display: block;
     width: 100%;
-    height: auto;
-    aspect-ratio: var(--photo-ratio, 1.5);
-    object-fit: contain;
+    height: 100%;
+    object-fit: cover;
     margin: 0;
+    border-radius: inherit;
   }
 }
 
 .photo-gallery-caption {
-  padding-top: .5rem;
-  font-size: 1rem;
+  position: absolute;
+  inset: auto 0 0;
+  padding: .375rem .625rem;
+  border-radius: 0 0 var(--photo-tile-radius) var(--photo-tile-radius);
+  background: rgba(0, 0, 0, .75);
+  color: #fff;
+  font-size: .875rem;
+  line-height: 1.3;
+  pointer-events: none;
 
-  p { margin: .25rem 0; white-space: pre-line; }
+  p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin: 0;
+    white-space: pre-line;
+  }
 }
 
 .photo-gallery-more {
@@ -113,6 +152,11 @@
 .photo-viewer-error { margin-top: 1rem; }
 
 @media (max-width: 35em) {
-  .photo-gallery { gap: .5rem; }
+  .photo-gallery {
+    --photo-gap: .375rem;
+    --photo-tile-radius: .5rem;
+  }
+
+  .photo-gallery-caption { padding: .25rem .375rem; font-size: .75rem; }
   .photo-viewer-navigation { flex-wrap: wrap; }
 }

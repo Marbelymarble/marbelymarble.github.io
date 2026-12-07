@@ -33,17 +33,19 @@
     });
   }
 
-  function descriptionText(html, fromFeed) {
+  function photoDescription(html, fromFeed) {
     const doc = new DOMParser().parseFromString(html || '', 'text/html');
     doc.querySelectorAll('script, style').forEach(node => node.remove());
+    let preview;
     if (fromFeed) {
       const credit = doc.body.firstElementChild;
       if (credit?.tagName === 'P' && /posted a photo/.test(credit.textContent)) credit.remove();
-      doc.querySelector('img')?.closest('p')?.remove();
+      preview = doc.querySelector('img');
+      preview?.closest('p')?.remove();
     }
     doc.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
     doc.querySelectorAll('p, div').forEach(node => node.append('\n'));
-    return doc.body.textContent.trim();
+    return { caption: doc.body.textContent.trim(), width: preview?.width, height: preview?.height };
   }
 
   function safeURL(value, image = false) {
@@ -75,6 +77,10 @@
     link.dataset.flickr = flickrURL;
     link.dataset.fallback = safeURL(photo.fallback, true);
     const image = document.createElement('img');
+    if (photo.width > 0 && photo.height > 0) {
+      image.width = photo.width;
+      image.height = photo.height;
+    }
     image.src = highlighted ? imageURL : thumbnail;
     image.alt = photo.title || 'Photograph from Flickr';
     image.loading = 'lazy';
@@ -115,7 +121,10 @@
           image: photo.url_l || photo.url_z || photo.url_m,
           thumbnail: photo.url_z || photo.url_m || photo.url_l,
           flickr: `https://www.flickr.com/photos/${encodeURIComponent(user)}/${encodeURIComponent(photo.id)}/`,
-          title: photo.title, tags: photo.tags, caption: descriptionText(photo.description?._content)
+          ...photoDescription(photo.description?._content),
+          width: photo.width_l || photo.width_z || photo.width_m,
+          height: photo.height_l || photo.height_z || photo.height_m,
+          title: photo.title, tags: photo.tags
         }));
         hasMore = nextPage < Number(data.photoset.pages);
         nextPage++;
@@ -131,7 +140,7 @@
           image: photo.media?.m?.replace(/_m(?=\.[^.]+$)/, '_b'),
           thumbnail: photo.media?.m?.replace(/_m(?=\.[^.]+$)/, '_z'),
           fallback: photo.media?.m, flickr: photo.link,
-          title: photo.title?.trim(), tags: photo.tags, caption: descriptionText(photo.description, true)
+          title: photo.title?.trim(), tags: photo.tags, ...photoDescription(photo.description, true)
         }));
       }
       photos.forEach(addPhoto);

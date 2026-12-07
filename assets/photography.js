@@ -1,27 +1,9 @@
 (() => {
   const gallery = document.querySelector('[data-photo-gallery]');
   if (!gallery) return;
-  let layoutWidth;
-  function resizeGallery() {
-    const width = gallery.clientWidth;
-    if (!width || width === layoutWidth) return;
-    layoutWidth = width;
-    gallery.style.setProperty('--photo-row-height', `${Math.max(80, Math.min(192, width / 3.2))}px`);
-  }
-  resizeGallery();
-  if (typeof ResizeObserver === 'function') new ResizeObserver(resizeGallery).observe(gallery);
-  else window.addEventListener('resize', resizeGallery);
-
-  function sizePhoto(image) {
-    if (image.tagName !== 'IMG' || !image.naturalWidth || !image.naturalHeight) return;
-    const figure = image.closest('.photo-gallery-item');
-    if (figure) figure.style.setProperty('--photo-ratio', image.naturalWidth / image.naturalHeight);
-  }
-  gallery.addEventListener('load', event => sizePhoto(event.target), true);
-  gallery.querySelectorAll('img').forEach(sizePhoto);
 
   const viewer = document.querySelector('.photo-viewer');
-  if (!gallery || !viewer || typeof viewer.showModal !== 'function') return;
+  if (!viewer || typeof viewer.showModal !== 'function') return;
 
   let photos = [];
   const image = viewer.querySelector('[data-photo-image]');
