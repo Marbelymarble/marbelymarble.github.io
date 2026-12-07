@@ -16,6 +16,10 @@
   margin: 0;
 }
 
+.photo-gallery-item-highlighted {
+  flex-basis: calc(var(--photo-ratio, 1.5) * var(--photo-row-height, 12rem) * 2);
+}
+
 .photo-gallery-link {
   display: block;
   cursor: zoom-in;

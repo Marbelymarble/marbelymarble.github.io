@@ -61,17 +61,21 @@
     const flickrURL = safeURL(photo.flickr);
     if (!imageURL || !thumbnail || !flickrURL || seen.has(flickrURL.replace(/\/$/, ''))) return;
     seen.add(flickrURL.replace(/\/$/, ''));
+    const captionText = photo.caption.replace(/[ \t]*\[highlight\][ \t]*/gi, ' ').trim();
+    // Flickr can return normalized tags with the hyphen removed.
+    const highlighted = captionText !== photo.caption || /(?:^|\s)website-?highlight(?:\s|$)/i.test(photo.tags || '');
     const figure = document.createElement('figure');
     figure.className = 'photo-gallery-item';
+    figure.classList.toggle('photo-gallery-item-highlighted', highlighted);
     const link = document.createElement('a');
     link.className = 'photo-gallery-link';
     link.href = imageURL;
     link.dataset.photo = '';
-    link.dataset.caption = photo.caption || '';
+    link.dataset.caption = captionText;
     link.dataset.flickr = flickrURL;
     link.dataset.fallback = safeURL(photo.fallback, true);
     const image = document.createElement('img');
-    image.src = thumbnail;
+    image.src = highlighted ? imageURL : thumbnail;
     image.alt = photo.title || 'Photograph from Flickr';
     image.loading = 'lazy';
     image.decoding = 'async';
@@ -80,15 +84,15 @@
       image.src = link.dataset.fallback;
     };
     link.append(image);
-    const caption = document.createElement('figcaption');
-    caption.className = 'photo-gallery-caption';
-    if (photo.caption) {
-      const text = document.createElement('p');
-      text.textContent = photo.caption;
-      caption.append(text);
-    }
     figure.append(link);
-    if (photo.caption) figure.append(caption);
+    if (captionText) {
+      const caption = document.createElement('figcaption');
+      caption.className = 'photo-gallery-caption';
+      const text = document.createElement('p');
+      text.textContent = captionText;
+      caption.append(text);
+      figure.append(caption);
+    }
     gallery.append(figure);
   }
 
@@ -104,14 +108,14 @@
         const url = new URL('https://www.flickr.com/services/rest/');
         url.search = new URLSearchParams({ method: 'flickr.photosets.getPhotos', api_key: key,
           user_id: user, photoset_id: album, media: 'photos',
-          extras: 'description,url_m,url_z,url_l', per_page: '50', page: String(nextPage) });
+          extras: 'description,tags,url_m,url_z,url_l', per_page: '50', page: String(nextPage) });
         const data = await request(url);
         if (data.stat !== 'ok' || !Array.isArray(data.photoset?.photo)) throw new Error('Invalid Flickr response');
         photos = data.photoset.photo.map(photo => ({
           image: photo.url_l || photo.url_z || photo.url_m,
           thumbnail: photo.url_z || photo.url_m || photo.url_l,
           flickr: `https://www.flickr.com/photos/${encodeURIComponent(user)}/${encodeURIComponent(photo.id)}/`,
-          title: photo.title, caption: descriptionText(photo.description?._content)
+          title: photo.title, tags: photo.tags, caption: descriptionText(photo.description?._content)
         }));
         hasMore = nextPage < Number(data.photoset.pages);
         nextPage++;
@@ -127,7 +131,7 @@
           image: photo.media?.m?.replace(/_m(?=\.[^.]+$)/, '_b'),
           thumbnail: photo.media?.m?.replace(/_m(?=\.[^.]+$)/, '_z'),
           fallback: photo.media?.m, flickr: photo.link,
-          title: photo.title?.trim(), caption: descriptionText(photo.description, true)
+          title: photo.title?.trim(), tags: photo.tags, caption: descriptionText(photo.description, true)
         }));
       }
       photos.forEach(addPhoto);
